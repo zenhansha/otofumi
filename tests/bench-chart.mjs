@@ -28,15 +28,14 @@ export function checkChart(chart) {
     }
     if (same >= 2) problems.push(`3+ notes at ${items[i].t.toFixed(3)}`);
   }
-  // ロング中に同じ手が別のノーツを取らない（両手＋ロングで3本以上にならない）
-  for (const s of chart.slides) {
-    const t0 = s.pts[0].t, t1 = s.pts[s.pts.length - 1].t;
-    const during = items.filter((it) => it.t > t0 + 1e-4 && it.t < t1 - 1e-4);
-    const other = chart.slides.filter((o) => o !== s && o.pts[0].t < t1 && o.pts[o.pts.length - 1].t > t0);
-    if (other.length && during.length) problems.push(`notes during double hold at ${t0.toFixed(2)}`);
-    const byT = new Map();
-    for (const it of during) byT.set(it.t.toFixed(4), (byT.get(it.t.toFixed(4)) || 0) + 1);
-    for (const [k, v] of byT) if (v >= 2) problems.push(`chord during hold at ${k}`);
+  // 指は2本：その瞬間に押さえているロング＋同時に叩くもの ≤ 2
+  const spans = chart.slides.map((s) => [s.pts[0].t, s.pts[s.pts.length - 1].t]);
+  const at = new Map();
+  for (const it of items) { const k = it.t.toFixed(4); at.set(k, (at.get(k) || 0) + 1); }
+  for (const [k, cnt] of at) {
+    const t = +k;
+    const held = spans.filter(([a, b]) => a < t - 1e-4 && b > t + 1e-4).length;
+    if (held + cnt > 2) problems.push(`3 fingers at ${k}`);
   }
   // ノーツの時刻と拍の整合
   for (const n of chart.notes) {

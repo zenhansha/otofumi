@@ -97,20 +97,44 @@ function fineSearch(o, fps, bpm, t0, t1, span = 0.02) {
 }
 
 // 1ms刻みの立ち上がり時刻を16分グリッドに回帰して周期と位相を詰める
-export function refineGrid(fine, P, phi, tmin, tmax, fixP = false) {
+export function refineGrid(fine, P, phi, tmin, tmax, fixP = false, divs = [4, 6]) {
   let tol = 0.035;
   let inl = 0, total = 0;
-  for (let iter = 0; iter < 5; iter++) {
+  let useDivs = [4];
+  for (let iter = 0; iter < 6; iter++) {
     const g = P / 4;
     let sw = 0, st = 0;
     const pts = [];
     total = 0;
+    // 最初は16分だけで大まかに。6連（3連）の位置に本当に音が多い曲だけ、それもふくめて詰める
+    if (iter === 2 && divs.length > 1) {
+      const exOf = (dd) => {
+        let w = 0, ok = 0;
+        for (let i = 0; i < fine.length; i += 2) {
+          const t = fine[i] - FINE_BIAS;
+          if (t < tmin || t > tmax) continue;
+          let r = 1;
+          for (const d of dd) { const gd = P / d; r = Math.min(r, Math.abs(t - phi - Math.round((t - phi) / gd) * gd)); }
+          const v = Math.min(4, fine[i + 1]);
+          w += v; if (r < 0.010) ok += v;
+        }
+        const pts = dd.length === 1 ? dd[0] : dd.reduce((a, d) => a + d, 0) - (dd.length - 1);
+        const ch = Math.min(0.95, (2 * 0.010 * pts) / P);
+        return w ? (ok / w - ch) / (1 - ch) : 0;
+      };
+      useDivs = exOf(divs) > exOf([4]) - 0.005 ? divs : [4];
+    }
+    const ds = iter < 2 ? [4] : useDivs;
     for (let i = 0; i < fine.length; i += 2) {
       const t = fine[i] - FINE_BIAS, v = fine[i + 1];
       if (t < tmin || t > tmax) continue;
       total++;
-      const k = Math.round((t - phi) / g);
-      const r = t - (phi + k * g);
+      let r = 1;
+      for (const d of ds) {
+        const gd = P / d;
+        const rr = t - (phi + Math.round((t - phi) / gd) * gd);
+        if (Math.abs(rr) < Math.abs(r)) r = rr;
+      }
       if (Math.abs(r) > tol) continue;
       const w = Math.min(v, 4);
       pts.push(t, r, w);
@@ -130,7 +154,7 @@ export function refineGrid(fine, P, phi, tmin, tmax, fixP = false) {
     phi = phi + a + b * (phi - tc);
     P = g2 * 4;
     phi = phi + Math.round((tc - phi) / P) * P;
-    tol = Math.max(0.012, tol * 0.7);
+    tol = Math.max(iter < 2 ? 0.015 : 0.009, tol * 0.7);
   }
   return { P, phi, inlierRatio: total ? inl / total : 0 };
 }
@@ -155,46 +179,232 @@ function choosePhase(F, fps, P, phi, t0, t1) {
   return phi + (best * P) / 4;
 }
 
-// 局所テンポ（テンポ変化の検出用）
-export function localTempi(o, fps, globalBpm) {
-  const win = Math.round(10 * fps), hop = Math.round(2.5 * fps);
+// 強い立ち上がり（時刻, 重み）の平らな配列。時刻は検出器の遅れを補正済み
+export function strongOnsets(fine, q = 0.5) {
+  const vals = [];
+  for (let i = 1; i < fine.length; i += 2) vals.push(fine[i]);
+  const thr = pct(vals, q);
   const out = [];
-  for (let a = 0; a + win <= o.length; a += hop) {
-    const cands = coarseTempo(o, fps, a, a + win);
-    out.push({ t0: a, t1: a + win, bpm: cands[0].bpm });
-  }
-  // オクターブ違い（倍・半分）の取り違えを、全体の中央値の近くへ折りたたむ
-  const med = out.map((x) => x.bpm).sort((p, q) => p - q)[out.length >> 1] || globalBpm;
-  for (const x of out) {
-    while (x.bpm > med * Math.SQRT2) x.bpm /= 2;
-    while (x.bpm < med / Math.SQRT2) x.bpm *= 2;
-  }
-  return out;
+  for (let i = 0; i < fine.length; i += 2) if (fine[i + 1] >= thr) out.push(fine[i] - FINE_BIAS, Math.min(4, fine[i + 1]));
+  return Float64Array.from(out);
 }
 
-export function segmentTempi(loc, globalBpm) {
-  if (loc.length < 4) return [{ start: 0, end: Infinity, bpm: globalBpm }];
-  const segs = [];
-  let cur = { from: 0, vals: [loc[0].bpm] };
-  const med = (v) => v.slice().sort((a, b) => a - b)[v.length >> 1];
-  for (let i = 1; i < loc.length; i++) {
-    const m = med(cur.vals);
-    const dev = Math.abs(loc[i].bpm - m) / m;
-    const dev2 = i + 1 < loc.length ? Math.abs(loc[i + 1].bpm - m) / m : dev;
-    if (dev > 0.025 && dev2 > 0.025 && Math.abs(loc[i + 1 < loc.length ? i + 1 : i].bpm - loc[i].bpm) / loc[i].bpm < 0.03) {
-      segs.push({ from: cur.from, to: i - 1, bpm: m });
-      cur = { from: i, vals: [loc[i].bpm] };
-    } else cur.vals.push(loc[i].bpm);
+// グリッドに「偶然より多く」乗る割合。細かいグリッドほど偶然でも乗るので、その分を差し引く。
+// divs: 1拍の分け方（[4] = 16分、[4, 3] = 16分と3連）
+export function excessFit(S, P, phi, t0, t1, tol = 0.010, divs = [4]) {
+  let w = 0, ok = 0;
+  for (let i = 0; i < S.length; i += 2) {
+    const t = S[i];
+    if (t < t0 || t > t1) continue;
+    let r = 1;
+    for (const d of divs) {
+      const g = P / d;
+      r = Math.min(r, Math.abs(t - phi - Math.round((t - phi) / g) * g));
+    }
+    w += S[i + 1];
+    if (r < tol) ok += S[i + 1];
   }
-  segs.push({ from: cur.from, to: loc.length - 1, bpm: med(cur.vals) });
-  // 短すぎる区間（3窓未満）は隣に吸収
+  if (w <= 0) return { ex: 0, fit: 0, w: 0 };
+  const fit = ok / w;
+  const points = divs.length === 1 ? divs[0] : divs.reduce((a, d) => a + d, 0) - (divs.length - 1);
+  const chance = Math.min(0.95, (2 * tol * points) / P);
+  return { ex: (fit - chance) / (1 - chance), fit, w };
+}
+
+// 拍子の確かさ：4拍ごと（1小節・2小節・4小節）に和音とリズムがくり返すほど大きい。
+// テンポを1.5倍に取り違えると、4拍ごとのくり返しが崩れて負になる
+export function barScore(F, fps, P, phi, t0, t1) {
+  const beats = [];
+  for (let k = Math.ceil((t0 - phi) / P); phi + k * P < t1; k++) beats.push(phi + k * P);
+  if (beats.length < 40) return 0;
+  const nL = pct(F.low, 0.95) || 1, nM = pct(F.mid, 0.95) || 1, nH = pct(F.high, 0.95) || 1;
+  const vecs = [];
+  for (let i = 0; i + 1 < beats.length; i++) {
+    const a = Math.max(0, Math.floor(beats[i] * fps)), b = Math.min(F.T, Math.floor(beats[i + 1] * fps));
+    const v = new Float64Array(24);
+    for (let t = a; t < b; t++) for (let c = 0; c < 12; c++) v[c] += F.chroma[t * 12 + c];
+    for (let q = 0; q < 4; q++) {
+      const qa = Math.floor(a + ((b - a) * q) / 4), qb = Math.floor(a + ((b - a) * (q + 1)) / 4);
+      let l = 0, m = 0, h = 0;
+      for (let t = qa; t < Math.max(qa + 1, qb) && t < F.T; t++) {
+        l = Math.max(l, F.low[t] / nL); m = Math.max(m, F.mid[t] / nM); h = Math.max(h, F.high[t] / nH);
+      }
+      v[12 + q * 3] = l; v[13 + q * 3] = m; v[14 + q * 3] = h;
+    }
+    let s1 = 0, s2 = 0;
+    for (let c = 0; c < 12; c++) s1 += v[c];
+    for (let c = 12; c < 24; c++) s2 += v[c] * v[c];
+    for (let c = 0; c < 12; c++) v[c] = s1 ? v[c] / s1 : 0;
+    s2 = Math.sqrt(s2) || 1;
+    for (let c = 12; c < 24; c++) v[c] = (v[c] / s2) * 0.5;
+    let n = 0;
+    for (let c = 0; c < 24; c++) n += v[c] * v[c];
+    n = Math.sqrt(n) || 1;
+    for (let c = 0; c < 24; c++) v[c] /= n;
+    vecs.push(v);
+  }
+  const sim = (l) => {
+    let sum = 0, k = 0;
+    for (let i = 0; i + l < vecs.length; i++) {
+      let d = 0;
+      for (let c = 0; c < 24; c++) d += vecs[i][c] * vecs[i + l][c];
+      sum += d; k++;
+    }
+    return k ? sum / k : 0;
+  };
+  return (sim(4) + sim(8) + sim(16)) / 3 - (sim(3) + sim(6) + sim(12)) / 3;
+}
+
+// 区間 [a, b)（フレーム）でいちばん音が乗るテンポを選ぶ。
+// 自己相関の上位の候補と、その倍・半分・3/2倍などを全部ためして、偶然を差し引いた乗り具合で比べる
+export function chooseTempo(o, F, fps, fine, S, a, b) {
+  const cands = coarseTempo(o, fps, a, b, 170, 1.4, [70, 300]);
+  const picks = [];
+  for (const c of cands) {
+    if (picks.length >= 5) break;
+    if (picks.every((p) => Math.abs(p - c.bpm) / p > 0.02)) picks.push(c.bpm);
+  }
+  const all = [];
+  for (const b0 of picks) {
+    for (const r of [1, 2, 0.5, 1.5, 2 / 3, 4 / 3, 3 / 4]) {
+      const v = b0 * r;
+      if (v >= 70 && v <= 300 && all.every((x) => Math.abs(x - v) / x > 0.012)) all.push(v);
+    }
+  }
+  const evalBpm = (bpm) => {
+    const f = fineSearch(o, fps, bpm, a, b, 0.008);
+    const ph = choosePhase(F, fps, f.P, f.phase, a, b);
+    const r = refineGrid(fine, f.P, ph, a / fps, b / fps);
+    const e = excessFit(S, r.P, r.phi, a / fps, b / fps);
+    return { P: r.P, phi: r.phi, ex: e.ex, score: e.ex * prior(60 / r.P, 170, 1.4) };
+  };
+  let best = null;
+  for (const bpm of all) {
+    const c = evalBpm(bpm);
+    if (!best || c.score > best.score) best = c;
+  }
+  // 4拍ごとのくり返しが崩れる（＝1.5倍や4/3倍に取り違えた）なら、遅い方の候補に直す
+  if (best && (b - a) / fps > 40 * best.P) {
+    const bs = barScore(F, fps, best.P, best.phi, a / fps, b / fps);
+    best.bar = bs;
+    if (bs < -0.05) {
+      let alt = null;
+      for (const r of [2 / 3, 3 / 4]) {
+        const v = (60 / best.P) * r;
+        if (v < 70) continue;
+        const c = evalBpm(v);
+        c.bar = barScore(F, fps, c.P, c.phi, a / fps, b / fps);
+        if (c.bar >= -0.02 && c.ex > 0.5 * best.ex && (!alt || c.score > alt.score)) alt = c;
+      }
+      if (alt) best = alt;
+    }
+  }
+  return best;
+}
+
+// テンポ変化の検出。曲のほとんどはテンポ一定なので、とても慎重に：
+// 全体のグリッドに長いあいだ乗らない区間があり、そこで別のテンポが「はっきり」よく乗るときだけ区切る
+function detectChanges(o, F, fps, fine, S, glob, first, last) {
+  const tA = first / fps, tB = last / fps;
+  const P = glob.P;
+  const win = 16 * P, hop = 8 * P;
+  const wins = [];
+  for (let w0 = tA; w0 + 0.75 * win < tB; w0 += hop) {
+    const e = excessFit(S, P, glob.phi, w0, w0 + win, 0.010, [4, 3]);
+    wins.push(e.w >= 8 ? { w0, w1: Math.min(tB, w0 + win), ex: e.ex } : null);
+  }
+  const valid = wins.filter(Boolean).map((w) => w.ex).sort((p, q) => p - q);
+  if (valid.length < 4) return null;
+  const med = valid[valid.length >> 1];
+  const regions = [];
+  let run = [];
+  const flush = () => {
+    if (run.length >= 3) regions.push({ t0: run[0].w0, t1: run[run.length - 1].w1 });
+    run = [];
+  };
+  for (const w of wins) {
+    if (w && w.ex < 0.45 * med) run.push(w);
+    else if (w) flush();
+  }
+  flush();
+  if (!regions.length) return null;
+  const accepted = [];
+  for (const rg of regions) {
+    const a = Math.floor(rg.t0 * fps), b = Math.ceil(rg.t1 * fps);
+    const loc = chooseTempo(o, F, fps, fine, S, a, b);
+    if (!loc || Math.abs(loc.P - P) / P < 0.004) continue;
+    const g = excessFit(S, P, glob.phi, rg.t0, rg.t1, 0.010, [4, 3]).ex;
+    const l = excessFit(S, loc.P, loc.phi, rg.t0, rg.t1, 0.010, [4, 3]).ex;
+    if (l > Math.max(1.5 * g + 0.1, 0.55 * med)) accepted.push({ ...rg, P: loc.P, phi: loc.phi });
+  }
+  if (!accepted.length) return null;
+  // 全体のグリッドと、別テンポの区間を交互に並べる
+  let segs = [];
+  let cur = tA;
+  for (const rg of accepted) {
+    if (rg.t0 - cur > 4 * P) segs.push({ t0: cur, t1: rg.t0, P: glob.P, phi: glob.phi });
+    segs.push({ t0: rg.t0, t1: rg.t1, P: rg.P, phi: rg.phi, local: true });
+    cur = rg.t1;
+  }
+  if (tB - cur > 4 * P) segs.push({ t0: cur, t1: tB, P: glob.P, phi: glob.phi });
+  // 境目を、前後それぞれのグリッドに立ち上がりが最もよく乗る拍の位置に決める
+  // 立ち上がりがそのグリッドに乗れば +（1 − 偶然の確率）、乗らなければ −偶然の確率
+  const on = (t, s) => {
+    const gq = s.P / 4, g3 = s.P / 3;
+    const hit = Math.min(Math.abs(t - s.phi - Math.round((t - s.phi) / gq) * gq), Math.abs(t - s.phi - Math.round((t - s.phi) / g3) * g3)) < 0.012;
+    const chance = Math.min(0.95, (2 * 0.012 * 6) / s.P);
+    return hit ? 1 - chance : -chance;
+  };
+  for (let i = 0; i + 1 < segs.length; i++) {
+    const s1 = segs[i], s2 = segs[i + 1];
+    const lo = Math.max(i === 0 ? s1.t0 : s1.t0 + 4 * s1.P, s1.t1 - 12), hi = Math.min(s2.t1 - 4 * s2.P, s2.t0 + 12);
+    let best = s2.t0, bestS = -Infinity;
+    const pts = [];
+    for (let j = 0; j < S.length; j += 2) {
+      const t = S[j];
+      if (t >= lo - 12 && t <= hi + 12) pts.push([t, S[j + 1], on(t, s1), on(t, s2)]);
+    }
+    for (const B of gridBeats(s2.P, s2.phi, lo, hi)) {
+      let sc = 0;
+      for (const [t, w, a1, a2] of pts) sc += w * (t < B - 0.012 ? a1 : a2);
+      if (sc > bestS) { bestS = sc; best = B; }
+    }
+    s1.t1 = best; s2.t0 = best;
+  }
+  // 境目を動かした結果、短くなりすぎた区間は隣に吸収する
+  segs = segs.filter((sg, i) => {
+    if (sg.t1 - sg.t0 >= 8 * sg.P || segs.length === 1) return true;
+    const nb = segs[i + 1] || segs[i - 1];
+    if (segs[i + 1]) nb.t0 = sg.t0; else nb.t1 = sg.t1;
+    return false;
+  });
+  // 区間ごとにグリッドを詰め直す（十分長い区間だけ）
+  for (const s of segs) {
+    const a = Math.floor(s.t0 * fps), b = Math.ceil(s.t1 * fps);
+    if (s.t1 - s.t0 < 6) continue;
+    const f = fineSearch(o, fps, 60 / s.P, a, b, 0.004);
+    const ph = choosePhase(F, fps, f.P, f.phase, a, b);
+    const r = refineGrid(fine, f.P, ph, s.t0, s.t1);
+    s.P = r.P; s.phi = r.phi;
+  }
+  // 詰め直したあとも、全体のグリッドよりはっきり良く乗る区間だけを残す（だめなら全体のグリッドに戻す）
+  for (const s of segs) {
+    if (!s.local) continue;
+    const g = excessFit(S, glob.P, glob.phi, s.t0, s.t1, 0.010, [4, 3]).ex;
+    const l = excessFit(S, s.P, s.phi, s.t0, s.t1, 0.010, [4, 3]).ex;
+    if (!(l > Math.max(1.5 * g + 0.1, 0.5 * med))) { s.P = glob.P; s.phi = glob.phi; s.local = false; }
+  }
+  // 同じテンポ・同じ位相の隣どうしはつなぐ
   const merged = [];
   for (const s of segs) {
-    if (merged.length && (s.to - s.from < 2 || Math.abs(s.bpm - merged[merged.length - 1].bpm) / s.bpm < 0.012)) {
-      merged[merged.length - 1].to = s.to;
-    } else merged.push({ ...s });
+    const p = merged[merged.length - 1];
+    if (p && Math.abs(p.P - s.P) / s.P < 0.001) {
+      const d = Math.abs(((s.phi - p.phi) / p.P) % 1);
+      if (Math.min(d, 1 - d) * p.P < 0.006) { p.t1 = s.t1; continue; }
+    }
+    merged.push({ ...s });
   }
-  return merged;
+  return merged.length > 1 ? merged : null;
 }
 
 function gridBeats(P, phi, t0, t1) {
@@ -213,84 +423,38 @@ export function analyzeTempo(F, fps, fine, duration, opts = {}) {
   const o = onsetEnvelope(F, fps);
   const T = o.length;
   // 曲の頭と終わりの無音は除く
-  const eMax = Math.max(...F.energy);
+  let eMax = -Infinity;
+  for (let t = 0; t < T; t++) if (F.energy[t] > eMax) eMax = F.energy[t];
   let first = 0, last = T - 1;
   while (first < T - 1 && F.energy[first] < eMax - 45) first++;
   while (last > first && F.energy[last] < eMax - 45) last--;
+  const S = strongOnsets(fine);
 
-  let bpm0;
-  if (opts.bpm) bpm0 = opts.bpm;
-  else {
-    const c = coarseTempo(o, fps, first, last + 1);
-    bpm0 = c[0].bpm;
+  let glob;
+  if (opts.bpm) {
+    const P0 = 60 / opts.bpm;
+    const ph = choosePhase(F, fps, P0, fold(o, fps, P0, first, last + 1).phase, first, last + 1);
+    const r = refineGrid(fine, P0, ph, first / fps, last / fps, true);
+    glob = { P: r.P, phi: r.phi };
+  } else {
+    glob = chooseTempo(o, F, fps, fine, S, first, last + 1);
   }
-  // 全体で1本のグリッド
-  const fs = opts.bpm ? { P: 60 / opts.bpm, phase: fold(o, fps, 60 / opts.bpm, first, last + 1).phase } : fineSearch(o, fps, bpm0, first, last + 1, 0.02);
-  let P = fs.P;
-  let phi = choosePhase(F, fps, P, fs.phase, first, last + 1);
-  let ref = refineGrid(fine, P, phi, first / fps, last / fps, !!opts.bpm);
-  P = ref.P; phi = ref.phi;
-
-  // テンポ変化の検出：区間ごとの位相ずれを見る
-  let segments = [{ t0: 0, t1: duration, P, phi }];
+  let segments = [{ t0: 0, t1: duration, P: glob.P, phi: glob.phi }];
   let mode = 'constant';
   if (!opts.bpm && !opts.constant) {
-    const drift = gridDrift(fine, P, phi, first / fps, last / fps);
-    if (drift > 0.08) {
-      const loc = localTempi(o, fps, 60 / P);
-      const segs = segmentTempi(loc, 60 / P);
-      if (segs.length > 1) {
-        const fitted = [];
-        for (const s of segs) {
-          const a = s.from === 0 ? first : loc[s.from].t0 + Math.round(2.5 * fps);
-          const b = s.to === loc.length - 1 ? last + 1 : loc[s.to].t1 - Math.round(2.5 * fps);
-          if (b - a < 6 * fps) continue;
-          const f = fineSearch(o, fps, s.bpm, a, b, 0.02);
-          const ph = choosePhase(F, fps, f.P, f.phase, a, b);
-          const r = refineGrid(fine, f.P, ph, a / fps, b / fps);
-          fitted.push({ t0: a / fps, t1: b / fps, P: r.P, phi: r.phi });
-        }
-        if (fitted.length > 1) {
-          segments = fitted;
-          mode = 'segments';
-        }
-      }
-    }
+    const segs = detectChanges(o, F, fps, fine, S, glob, first, last);
+    if (segs) { segments = segs; mode = 'segments'; }
   }
   // 拍の列を作る
   let beats = [];
   if (mode === 'constant') {
-    beats = gridBeats(P, phi, 0, duration + P);
+    beats = gridBeats(glob.P, glob.phi, 0, duration + glob.P);
   } else {
-    // 区間の切り替わり時刻を、立ち上がりが前後のグリッドに最もよく乗る位置で決める
-    const cut = [];
-    for (let i = 0; i + 1 < segments.length; i++) {
-      const s1 = segments[i], s2 = segments[i + 1];
-      const lo = Math.max(s1.t0 + s1.P, s1.t1 - 3), hi = Math.min(s2.t1 - s2.P, s2.t0 + 3);
-      const w0 = lo - 4, w1 = hi + 4;
-      const on = (t, s) => {
-        const g = s.P / 4;
-        const k = Math.round((t - s.phi) / g);
-        return Math.abs(t - (s.phi + k * g)) < 0.015 ? 1 : 0;
-      };
-      const pts = [];
-      for (let j = 0; j < fine.length; j += 2) {
-        const t = fine[j] - FINE_BIAS;
-        if (t >= w0 && t <= w1) pts.push([t, on(t, s1), on(t, s2)]);
-      }
-      let best = (lo + hi) / 2, bestS = -1;
-      for (const B of gridBeats(s2.P, s2.phi, lo, hi)) {
-        let sc = 0;
-        for (const [t, a, b] of pts) sc += t < B - 0.01 ? a : b;
-        if (sc > bestS) { bestS = sc; best = B; }
-      }
-      cut.push(best);
-    }
+    segments[0].t0 = 0;
     for (let i = 0; i < segments.length; i++) {
       const s = segments[i];
-      const from = i === 0 ? 0 : cut[i - 1];
-      const to = i === segments.length - 1 ? duration + s.P : cut[i] - 0.5 * s.P;
-      let bs = gridBeats(s.P, s.phi, from, to);
+      const to = i === segments.length - 1 ? duration + s.P : s.t1 - 0.5 * s.P;
+      let bs = gridBeats(s.P, s.phi, s.t0 - (i === 0 ? 0 : 0.012), to);
       if (beats.length && bs.length) {
         const lastB = beats[beats.length - 1];
         const minGap = 0.55 * Math.min(s.P, segments[i - 1].P);
@@ -298,33 +462,12 @@ export function analyzeTempo(F, fps, fine, duration, opts = {}) {
       }
       beats.push(...bs);
     }
-    // 区間をまたいだ拍間隔もふくめて、区間の境目を広げる
-    segments[0].t0 = 0;
     segments[segments.length - 1].t1 = duration;
   }
   const confidence = gridConfidence(fine, beats);
-  return { beats, segments, mode, bpm: 60 / segments[0].P, confidence, onset: o, first: first / fps, last: last / fps };
-}
-
-// 16分グリッドに乗らない区間の割合（テンポ変化の検出用）。0..1、大きいほど怪しい
-export function gridDrift(fine, P, phi, tmin, tmax) {
-  const g = P / 4;
-  const winLen = 16 * P;
-  let bad = 0, n = 0;
-  for (let w0 = tmin; w0 + winLen / 2 < tmax; w0 += winLen / 2) {
-    let tot = 0, ok = 0;
-    for (let i = 0; i < fine.length; i += 2) {
-      const t = fine[i] - FINE_BIAS;
-      if (t < w0 || t > w0 + winLen) continue;
-      tot++;
-      const k = Math.round((t - phi) / g);
-      if (Math.abs(t - (phi + k * g)) < 0.018) ok++;
-    }
-    if (tot < 12) continue;
-    n++;
-    if (ok / tot < 0.5) bad++;
-  }
-  return n ? bad / n : 0;
+  // 表示用のBPMは、いちばん長い区間のもの
+  const main = segments.reduce((a, s) => (s.t1 - s.t0 > a.t1 - a.t0 ? s : a), segments[0]);
+  return { beats, segments, mode, bpm: 60 / main.P, confidence, onset: o, first: first / fps, last: last / fps };
 }
 
 // 強い立ち上がりのうち、16分グリッド±20ms以内にあるものの割合

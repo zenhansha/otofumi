@@ -4,6 +4,7 @@ import { melodyTrack, melodyNotes } from './melody.js';
 import { analyzeTempo, findDownbeat } from './tempo.js';
 import { analyzeStructure } from './structure.js';
 import { buildSlots } from './slots.js';
+import { detectEvents } from './events.js';
 
 export function analyzeAudio(x, onProgress = () => {}) {
   const duration = x.length / SR;
@@ -37,7 +38,8 @@ export function analyzeGrid(A, opts = {}) {
   let downbeat = findDownbeat(F, fps, beats);
   if (opts.downbeatShift) downbeat = (((downbeat + opts.downbeatShift) % 4) + 4) % 4;
   const structure = analyzeStructure(F, fps, beats, downbeat, duration, F.pitch);
-  const slots = buildSlots(F, fps, beats, downbeat, notes, structure, tempo.onset);
+  const slots = buildSlots(F, fps, beats, downbeat, notes, structure, tempo.onset, fine);
+  const events = detectEvents(F, fps, beats, slots, notes, structure, tempo.first, tempo.last);
   return {
     bpm: tempo.bpm,
     mode: tempo.mode,
@@ -47,6 +49,7 @@ export function analyzeGrid(A, opts = {}) {
     downbeat,
     structure,
     slots,
+    events,
     notes,
     duration,
     first: tempo.first,

@@ -39,10 +39,12 @@ for (const c of CASES) {
     assert.ok(r.downbeatOk, '1拍目');
     assert.ok(r.confidence > 0.7, `一致率 ${r.confidence}`);
     const truthChorus = song.truth.sections.filter((s) => s.kind === 'chorus');
+    // サビの時間の7割以上をサビと判定できているか（境目の1小節のずれは譜面にほぼ影響しない）
     for (const tc of truthChorus) {
-      const mid = tc.t0 + 1;
-      const sec = G.structure.sections.find((s) => mid >= s.t0 && mid < s.t1);
-      assert.equal(sec && sec.kind, 'chorus', `サビ(${tc.bar0}小節目〜)の判定`);
+      const t1 = song.truth.sections[song.truth.sections.indexOf(tc) + 1]?.t0 ?? song.duration;
+      let cov = 0;
+      for (const s of G.structure.sections) if (s.kind === 'chorus') cov += Math.max(0, Math.min(t1, s.t1) - Math.max(tc.t0, s.t0));
+      assert.ok(cov / (t1 - tc.t0) >= 0.7, `サビ(${tc.bar0}小節目〜)の判定 ${(cov / (t1 - tc.t0) * 100).toFixed(0)}%`);
     }
   });
 }

@@ -90,7 +90,14 @@
           </div>
           <div class="stats" id="stats"></div>
           <button class="ghost wide" id="overviewBtn" type="button">譜面の全体図を見る</button>
-          <div class="fx-list" id="fxList"></div>
+        </div>
+
+        <div class="card">
+          <h2>どんな音 → どう置いた</h2>
+          <p class="why-help">押すと、その場所へ飛びます（もう一度押すと次の場所へ）。再生中は画面の上にも出ます。</p>
+          <div class="why-list" id="whyNotes"></div>
+          <div class="seg-label">ギミック</div>
+          <div class="why-list" id="whyFx"></div>
         </div>
 
         <div class="card">
@@ -108,6 +115,7 @@
       <div class="stagecol">
         <div class="stage">
           <canvas id="game"></canvas>
+          <div class="why-cap" id="whyCap" hidden><span class="snd"></span><span class="arw">→</span><span class="nt"></span></div>
           <div class="stage-hint" id="stageHint" hidden>キー A S D F G H J K L ; : ] か、画面のタップで遊べます</div>
         </div>
         <div class="transport">
@@ -130,14 +138,14 @@
     <h2>使い方</h2>
     <ol>
       <li><b>音楽ファイルを読み込む</b>：BPM・拍の位置・1拍目・曲の構成（イントロ／Aメロ／Bメロ／サビ…）・メロディを自動で解析します。</li>
-      <li><b>難易度とギミックを選ぶ</b>：EASY〜MASTER。ギミックは速度変化（ストップ・加速・拍に合わせた脈動）と、判定のない飾りのライン（ガイド）です。</li>
+      <li><b>難易度とギミックを選ぶ</b>：EASY〜MASTER と APPEND。ギミックは速度変化（ストップ・加速・拍に合わせた脈動）と、判定のない飾りのライン（ガイド）です。</li>
       <li><b>プレビューで確かめる</b>：自動演奏で打鍵音と曲が合っているか聞けます。「自分で遊ぶ」でキーボードやタッチで試せます。</li>
       <li><b>書き出す</b>：.usc を MikuMikuWorld for Chart Cyanvas で開けば手直しでき、Chart Cyanvas に音源・ジャケットと一緒に上げると Sonolus で遊べます。</li>
     </ol>
     <h3>タイミングがずれていたら</h3>
     <p>「BPM・タイミングを手で直す」で、正しいBPMを入れて解析し直してください。打鍵音が全体的に早い/遅いときは「全体のずらし」をms単位で動かします。</p>
     <h3>ノーツの色</h3>
-    <p><span class="chip c-tap">水色</span>タップ　<span class="chip c-flick">ピンク</span>フリック　<span class="chip c-crit">金</span>クリティカル　<span class="chip c-slide">緑</span>ロング　<span class="chip c-trace">黄緑</span>トレース</p>
+    <p><span class="chip c-tap">水色</span>タップ　<span class="chip c-flick">ピンク</span>フリック　<span class="chip c-crit">金</span>クリティカル　<span class="chip c-slide">緑</span>ロング（◇は中継点）　<span class="chip c-trace">黄緑</span>トレース（なぞるだけ。矢印つきはトレースフリック）</p>
     <form method="dialog"><button class="primary">閉じる</button></form>
   </dialog>
 

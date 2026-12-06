@@ -2,6 +2,8 @@
 import { analyzeGrid } from './analysis/analyze.js';
 import { generateChart } from './chart/generate.js';
 import { DIFFS, DIFF_ORDER } from './chart/difficulty.js';
+import { EVENT_INFO } from './analysis/events.js';
+import { GIMMICK_INFO } from './chart/gimmick.js';
 import { uscString } from './export/usc.js';
 import { toSUS } from './export/sus.js';
 import { drawJacket } from './export/jacket.js';
@@ -22,6 +24,9 @@ const save = () => localStorage.setItem('otofumi', JSON.stringify({
   diff: state.diff, gimmick: state.gimmick, speed: player.speed, volM: player.musicVol, volS: player.sfxVol,
 }));
 
+// 再生中に出す「どんな音 → どう置いた」
+let whyItems = [];
+let lastCap = null;
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const timeline = new Timeline($('timeline'), (t) => player.seek(t));
 const player = new Player($('game'), {
@@ -30,6 +35,7 @@ const player = new Player($('game'), {
     const d = state.chart ? state.chart.duration : 0;
     const txt = `${fmt(Math.max(0, t))} / ${fmt(d)}`;
     if ($('timeV').textContent !== txt) $('timeV').textContent = txt;
+    showWhy(t);
   },
   onEnd: () => { $('playBtn').textContent = '▶'; },
 });
@@ -193,11 +199,61 @@ function regenerate() {
   for (const b of diffBox.children) b.classList.toggle('on', b.dataset.k === state.diff);
   $('seedV').textContent = `パターン ${state.seed}`;
   const s = chart.stats;
-  const cells = [['推定Lv', chart.meta.level], ['コンボ', s.combo], ['フリック', s.flicks], ['ロング', s.holds], ['金', s.crits], ['トレース', s.traces], ['飾りライン', s.guides], ['速度変化', Math.max(0, chart.groups[0].changes.length - 1)]];
+  const cells = [['推定Lv', chart.meta.level], ['コンボ', s.combo], ['フリック', s.flicks], ['ロング', s.holds], ['中継点', s.ticks], ['トレース', s.traces], ['トレースフリック', s.traceFlicks], ['金', s.crits], ['飾りライン', s.guides], ['速度変化', Math.max(0, chart.groups[0].changes.length - 1)]];
   $('stats').innerHTML = cells.map(([k, v]) => `<div><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
-  const fx = [...new Set((chart.effects || []).map((e) => e.label))];
-  $('fxList').innerHTML = fx.map((l) => `<span>${l}</span>`).join('');
+  renderWhy(chart);
   updateLevels();
+}
+
+// ---------- どんな音 → どう置いた ----------
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function renderWhy(chart) {
+  const list = (items, info, cls, box) => {
+    const byType = new Map();
+    for (const r of items) {
+      if (!info[r.type]) continue;
+      if (!byType.has(r.type)) byType.set(r.type, []);
+      byType.get(r.type).push(r);
+    }
+    const rows = [...byType.entries()].sort((a, b) => a[1][0].t0 - b[1][0].t0);
+    box.innerHTML = rows.map(([type, rs]) => {
+      const i = info[type];
+      return `<button type="button" class="why-row ${cls}" data-type="${type}" data-cls="${cls}"><span class="snd">${esc(i.sound)}</span><span class="nt">${esc(i.note || i.effect)}</span><span class="cnt">${rs.length}か所</span></button>`;
+    }).join('');
+    for (const b of box.querySelectorAll('button')) {
+      const rs = byType.get(b.dataset.type);
+      let k = -1;
+      b.onclick = () => {
+        k = (k + 1) % rs.length;
+        player.seek(Math.max(0, rs[k].t0 - 1.2));
+        b.querySelector('.cnt').textContent = `${k + 1} / ${rs.length}`;
+      };
+    }
+  };
+  list(chart.reasons || [], EVENT_INFO, 'nt', $('whyNotes'));
+  list(chart.effects || [], GIMMICK_INFO, 'fx', $('whyFx'));
+  // 再生中の字幕用（ノーツの理由を優先、ギミックは別に）
+  whyItems = [
+    ...(chart.reasons || []).filter((r) => EVENT_INFO[r.type] && !['vocal', 'drums'].includes(r.type)).map((r) => ({ t0: r.t0, t1: r.t1, snd: EVENT_INFO[r.type].sound, nt: EVENT_INFO[r.type].note, fx: false })),
+    ...(chart.effects || []).filter((r) => GIMMICK_INFO[r.type] && !['mirror', 'ribbon', 'rain', 'converge'].includes(r.type)).map((r) => ({ t0: r.t0, t1: r.t1, snd: GIMMICK_INFO[r.type].sound, nt: GIMMICK_INFO[r.type].effect, fx: true })),
+  ].sort((a, b) => a.t0 - b.t0);
+  lastCap = null;
+}
+function showWhy(t) {
+  let cur = null;
+  // いま鳴っている（直前に始まった）ものの中で一番新しいもの
+  for (const w of whyItems) {
+    if (w.t0 > t + 0.05) break;
+    if (t <= Math.max(w.t1, w.t0 + 0.9) + 0.25) cur = w;
+  }
+  if (cur === lastCap) return;
+  lastCap = cur;
+  const cap = $('whyCap');
+  cap.hidden = !cur;
+  if (!cur) return;
+  cap.classList.toggle('fx', cur.fx);
+  cap.querySelector('.snd').textContent = cur.snd;
+  cap.querySelector('.nt').textContent = cur.nt;
 }
 
 // 他の難易度のレベルは後から計算して表示

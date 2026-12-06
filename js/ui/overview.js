@@ -117,6 +117,12 @@ export function drawOverview(canvas, chart, opts = {}) {
       const p = pos(n.beat, n.x - n.w / 2);
       g.fillStyle = fill;
       g.fillRect(p.x + 2, p.y - 1.5, n.w * laneW - 4, 3);
+      if (n.flick) {
+        // トレースフリック
+        const cx = p.x + (n.w * laneW) / 2, d = n.flick === 'left' ? -1 : n.flick === 'right' ? 1 : 0;
+        g.fillStyle = n.crit ? '#ffd45a' : '#ff6fb5';
+        g.beginPath(); g.moveTo(cx + d * 5, p.y - 9); g.lineTo(cx - 4, p.y - 2); g.lineTo(cx + 4, p.y - 2); g.closePath(); g.fill();
+      }
     } else note(n.beat, n.x, n.w, fill, n.flick);
   }
   return { width: W, height: H };

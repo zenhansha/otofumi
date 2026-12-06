@@ -454,7 +454,8 @@ export class Player {
     for (const sl of this.slides) {
       if (sl.t1 < now - 0.05) continue;
       const st = sl.pts[0], en = sl.pts[sl.pts.length - 1];
-      if (st.t >= now - 0.02) this._drawNote(uOf(this.groups[0].at(st.t)), st.x, st.w, sl.crit ? 'crit' : 'slide', null);
+      const stKind = st.judge === 'trace' ? (sl.crit ? 'critTrace' : 'trace') : sl.crit ? 'crit' : 'slide';
+      if (st.t >= now - 0.02) this._drawNote(uOf(this.groups[0].at(st.t)), st.x, st.w, stKind, null);
       else {
         // 押している位置
         const x = this._slideX(sl, now);
@@ -469,7 +470,7 @@ export class Player {
       const u = uOf(n.s, n.group || 0);
       if (u > 1.02 || u < -0.08) continue;
       if (n.hit && n.hit !== 'miss') continue;
-      this._drawNote(u, n.x, n.w, n.crit ? 'crit' : n.kind, n.flick);
+      this._drawNote(u, n.x, n.w, n.trace ? (n.crit ? 'critTrace' : 'trace') : n.crit ? 'crit' : n.kind, n.flick);
     }
     this._drawJudgeLine();
     this._drawFx();
@@ -554,10 +555,10 @@ export class Player {
     const g = this.g, L = this.layout;
     const l = this._proj(u, x - w / 2 + 0.08), r = this._proj(u, x + w / 2 - 0.08);
     const h = Math.max(3, L.fw * 0.075 * l.k);
-    const col = kind === 'crit' ? COLORS.crit : COLORS[kind] || COLORS.tap;
+    const col = kind === 'crit' || kind === 'critTrace' ? COLORS.crit : COLORS[kind] || COLORS.tap;
     g.save();
     g.globalAlpha = alpha * Math.min(1, (1.05 - u) * 6);
-    if (kind === 'trace') {
+    if (kind === 'trace' || kind === 'critTrace') {
       const hh = h * 0.6;
       g.fillStyle = col[1];
       roundRect(g, l.x, l.y - hh / 2, r.x - l.x, hh, hh / 2);
@@ -587,7 +588,7 @@ export class Player {
       const cx = (l.x + r.x) / 2, cy = l.y - h * 1.15;
       const s = Math.max(6, h * 1.35);
       const dir = flick === 'left' ? -1 : flick === 'right' ? 1 : 0;
-      g.fillStyle = kind === 'crit' ? COLORS.crit[0] : COLORS.flick[1];
+      g.fillStyle = kind === 'crit' || kind === 'critTrace' ? COLORS.crit[0] : COLORS.flick[1];
       g.beginPath();
       g.moveTo(cx + dir * s * 0.9, cy - s * 0.9);
       g.lineTo(cx - s * 0.75 + dir * s * 0.2, cy + s * 0.15);
