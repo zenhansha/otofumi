@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>オトフミ — 音楽ファイルから譜面を自動生成</title>
+  <meta name="description" content="音楽ファイルを読み込むだけで、12レーンのリズムゲーム譜面（USC/SUS）を自動で作るツール">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>オトフミ</h1>
+        <p>音楽ファイルから、12レーンの譜面を自動で作ります</p>
+      </div>
+    </div>
+    <nav class="top-links">
+      <button class="ghost" id="helpBtn" type="button">使い方</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 1. 読み込み -->
+    <section class="drop" id="drop">
+      <input type="file" id="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac" hidden>
+      <div class="drop-inner">
+        <div class="drop-icon" aria-hidden="true">♪</div>
+        <p class="drop-main">音楽ファイルをここにドロップ</p>
+        <p class="drop-sub">mp3 / wav / ogg / m4a / flac。ファイルはこのパソコンの中だけで解析され、どこにも送られません。</p>
+        <div class="drop-buttons">
+          <button class="primary" id="pickBtn" type="button">ファイルを選ぶ</button>
+          <button class="ghost" id="demoBtn" type="button">サンプル曲で試す</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 解析中 -->
+    <section class="progress card" id="progress" hidden>
+      <p class="progress-title" id="progTitle">解析中…</p>
+      <div class="bar"><div class="bar-fill" id="progFill"></div></div>
+      <p class="progress-stage" id="progStage"></p>
+    </section>
+
+    <!-- 2. 作業画面 -->
+    <section class="work" id="work" hidden>
+      <aside class="side">
+        <div class="card">
+          <h2>曲</h2>
+          <label class="field"><span>曲名</span><input id="title" type="text" autocomplete="off"></label>
+          <label class="field"><span>アーティスト</span><input id="artist" type="text" autocomplete="off"></label>
+          <div class="facts">
+            <div><span class="k">BPM</span><span class="v" id="bpmV">—</span></div>
+            <div><span class="k">拍の一致率</span><span class="v" id="confV">—</span></div>
+            <div><span class="k">長さ</span><span class="v" id="durV">—</span></div>
+          </div>
+          <p class="note" id="tempoNote"></p>
+          <details class="adjust">
+            <summary>BPM・タイミングを手で直す</summary>
+            <div class="row">
+              <label class="field small"><span>BPM</span><input id="bpmIn" type="number" step="0.001" min="40" max="400" placeholder="自動"></label>
+              <button class="ghost tiny" id="bpmHalf" type="button">÷2</button>
+              <button class="ghost tiny" id="bpmDouble" type="button">×2</button>
+            </div>
+            <div class="row">
+              <label class="field small"><span>全体のずらし(ms)</span><input id="offIn" type="number" step="1" value="0"></label>
+              <button class="ghost tiny" id="dbShift" type="button">1拍目を1拍ずらす</button>
+            </div>
+            <div class="row">
+              <button class="ghost" id="regrid" type="button">この設定で解析し直す</button>
+              <button class="ghost tiny" id="resetGrid" type="button">自動に戻す</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2>譜面</h2>
+          <div class="diffs" id="diffs" role="tablist" aria-label="難易度"></div>
+          <div class="seg-label">ギミック</div>
+          <div class="seg" id="gimmick" role="radiogroup" aria-label="ギミックの強さ">
+            <button type="button" data-v="0">なし</button>
+            <button type="button" data-v="1">控えめ</button>
+            <button type="button" data-v="2">ふつう</button>
+            <button type="button" data-v="3">全開</button>
+          </div>
+          <div class="gen-row">
+            <button class="primary" id="reroll" type="button">別パターンで作り直す</button>
+            <span class="seed" id="seedV"></span>
+          </div>
+          <div class="stats" id="stats"></div>
+          <button class="ghost wide" id="overviewBtn" type="button">譜面の全体図を見る</button>
+          <div class="fx-list" id="fxList"></div>
+        </div>
+
+        <div class="card">
+          <h2>書き出し</h2>
+          <div class="exports">
+            <button class="primary" id="exUsc" type="button">譜面 .usc</button>
+            <button class="ghost" id="exSus" type="button">譜面 .sus</button>
+            <button class="ghost" id="exJacket" type="button">ジャケット .png</button>
+            <button class="ghost" id="exZip" type="button">全難易度まとめて .zip</button>
+          </div>
+          <p class="note">.usc は MikuMikuWorld for Chart Cyanvas や Chart Cyanvas で開けます。音源ファイルは元のものをそのまま使ってください（曲頭からぴったり合わせてあります）。</p>
+        </div>
+      </aside>
+
+      <div class="stagecol">
+        <div class="stage">
+          <canvas id="game"></canvas>
+          <div class="stage-hint" id="stageHint" hidden>キー A S D F G H J K L ; : ] か、画面のタップで遊べます</div>
+        </div>
+        <div class="transport">
+          <button class="play" id="playBtn" type="button" aria-label="再生">▶</button>
+          <span class="time" id="timeV">0:00 / 0:00</span>
+          <div class="seg compact" id="mode" role="radiogroup" aria-label="再生のしかた">
+            <button type="button" data-v="auto" class="on">自動演奏</button>
+            <button type="button" data-v="play">自分で遊ぶ</button>
+          </div>
+          <label class="slider"><span>速さ</span><input id="speed" type="range" min="4" max="12" step="0.5" value="9"><b id="speedV">9.0</b></label>
+          <label class="slider"><span>曲</span><input id="volM" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+          <label class="slider"><span>打鍵音</span><input id="volS" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+        </div>
+        <canvas id="timeline" class="timeline"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="help" class="help">
+    <h2>使い方</h2>
+    <ol>
+      <li><b>音楽ファイルを読み込む</b>：BPM・拍の位置・1拍目・曲の構成（イントロ／Aメロ／Bメロ／サビ…）・メロディを自動で解析します。</li>
+      <li><b>難易度とギミックを選ぶ</b>：EASY〜MASTER。ギミックは速度変化（ストップ・加速・拍に合わせた脈動）と、判定のない飾りのライン（ガイド）です。</li>
+      <li><b>プレビューで確かめる</b>：自動演奏で打鍵音と曲が合っているか聞けます。「自分で遊ぶ」でキーボードやタッチで試せます。</li>
+      <li><b>書き出す</b>：.usc を MikuMikuWorld for Chart Cyanvas で開けば手直しでき、Chart Cyanvas に音源・ジャケットと一緒に上げると Sonolus で遊べます。</li>
+    </ol>
+    <h3>タイミングがずれていたら</h3>
+    <p>「BPM・タイミングを手で直す」で、正しいBPMを入れて解析し直してください。打鍵音が全体的に早い/遅いときは「全体のずらし」をms単位で動かします。</p>
+    <h3>ノーツの色</h3>
+    <p><span class="chip c-tap">水色</span>タップ　<span class="chip c-flick">ピンク</span>フリック　<span class="chip c-crit">金</span>クリティカル　<span class="chip c-slide">緑</span>ロング　<span class="chip c-trace">黄緑</span>トレース</p>
+    <form method="dialog"><button class="primary">閉じる</button></form>
+  </dialog>
+
+  <dialog id="overview" class="overview">
+    <div class="ov-head">
+      <h2 id="ovTitle">譜面の全体図</h2>
+      <span class="ov-sub">下から上へ進みます。左の数字は小節番号、右の色帯は曲の構成です。</span>
+      <form method="dialog"><button class="ghost">閉じる</button></form>
+    </div>
+    <div class="ov-scroll"><canvas id="ovCanvas"></canvas></div>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
