@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { synthSong } from '../js/demo/synth.js';
 import { analyzeAudio, analyzeGrid } from '../js/analysis/analyze.js';
 import { generateChart } from '../js/chart/generate.js';
-import { DIFF_ORDER } from '../js/chart/difficulty.js';
+import { DIFF_ORDER, DIFFS } from '../js/chart/difficulty.js';
 import { toUSC } from '../js/export/usc.js';
 import { toSUS, parseSUS } from '../js/export/sus.js';
 import { TimeMap, ScaledTime } from '../js/chart/model.js';
@@ -158,4 +158,45 @@ test('SUS を読み直すと同じノーツ・同じテンポになる', () => {
   // ロングの本数
   const starts = Object.entries(p.slides).filter(([k]) => k[0] === '3').flatMap(([, v]) => v).filter((n) => n.type === '1').length;
   assert.equal(starts, ch.slides.length);
+});
+
+test('想定運指：同じ手で速すぎない・同時押しは左右・ロング中の手は使わない・交差はほぼなし', () => {
+  for (const c of [CASES[0], CASES[3]]) {
+    const { G } = analyzed(c);
+    for (const d of DIFF_ORDER) {
+      const ch = generateChart(G, { difficulty: d, gimmick: 2, seed: 1 });
+      const D = DIFFS[d];
+      const objs = [
+        ...ch.notes.map((n) => ({ t: n.t, t1: n.t, x: n.x, hand: n.hand, trace: n.trace })),
+        ...ch.slides.map((s) => ({ t: s.pts[0].t, t1: s.pts[s.pts.length - 1].t, x: s.pts[0].x, hand: s.hand, slide: true })),
+      ].sort((a, b) => a.t - b.t);
+      for (const o of objs) assert.ok(o.hand === 'L' || o.hand === 'R', `${d} 手が決まっている`);
+      for (const h of ['L', 'R']) {
+        let prev = null;
+        for (const o of objs.filter((x) => x.hand === h)) {
+          if (prev) assert.ok(o.t - prev.t1 >= (o.trace ? D.handGap * 0.4 : D.handGap * 0.85) - 1e-3, `${c.name} ${d} ${h} ${o.t.toFixed(3)} 速すぎ`);
+          prev = o;
+        }
+      }
+      const byT = new Map();
+      for (const o of objs) { const k = o.t.toFixed(4); if (!byT.has(k)) byT.set(k, []); byT.get(k).push(o); }
+      for (const list of byT.values()) {
+        if (list.length < 2) continue;
+        const [a, b] = list.sort((p, q) => p.x - q.x);
+        assert.ok(a.hand === 'L' && b.hand === 'R', `${d} ${a.t.toFixed(3)} 同時押しの左右`);
+      }
+      for (const s of objs.filter((o) => o.slide)) for (const o of objs) if (o !== s && o.hand === s.hand) assert.ok(!(o.t > s.t + 1e-3 && o.t < s.t1 - 1e-3), `${d} ロング中の手 ${o.t.toFixed(3)}`);
+      let cross = 0;
+      for (let i = 0; i < objs.length; i++) {
+        const o = objs[i];
+        for (let j = i - 1; j >= 0 && o.t - objs[j].t < 0.2; j--) {
+          const p = objs[j];
+          if (p.hand === o.hand || Math.abs(p.t - o.t) < 1e-4) continue;
+          if (o.hand === 'L' ? o.x > p.x + 0.5 : o.x < p.x - 0.5) cross++;
+          break;
+        }
+      }
+      assert.ok(cross <= Math.max(2, objs.length * 0.02), `${c.name} ${d} 交差 ${cross}/${objs.length}`);
+    }
+  }
 });

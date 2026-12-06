@@ -125,6 +125,7 @@
             <button type="button" data-v="auto" class="on">自動演奏</button>
             <button type="button" data-v="play">自分で遊ぶ</button>
           </div>
+          <label class="chk inline" title="ノーツの下に、左右どちらの手で打つ想定かを出します"><input type="checkbox" id="showHands" checked> 運指（L・R）</label>
           <label class="slider"><span>速さ</span><input id="speed" type="range" min="4" max="12" step="0.5" value="9"><b id="speedV">9.0</b></label>
           <label class="slider"><span>曲</span><input id="volM" type="range" min="0" max="1" step="0.05" value="0.8"></label>
           <label class="slider"><span>打鍵音</span><input id="volS" type="range" min="0" max="1" step="0.05" value="0.7"></label>
@@ -144,8 +145,10 @@
     </ol>
     <h3>タイミングがずれていたら</h3>
     <p>「BPM・タイミングを手で直す」で、正しいBPMを入れて解析し直してください。打鍵音が全体的に早い/遅いときは「全体のずらし」をms単位で動かします。</p>
-    <h3>ノーツの色</h3>
-    <p><span class="chip c-tap">水色</span>タップ　<span class="chip c-flick">ピンク</span>フリック　<span class="chip c-crit">金</span>クリティカル　<span class="chip c-slide">緑</span>ロング（◇は中継点）　<span class="chip c-trace">黄緑</span>トレース（なぞるだけ。矢印つきはトレースフリック）</p>
+    <h3>想定運指（L・R）</h3>
+    <p>譜面は、左右の手でどう打つかを先に読んでから決めています（同じ手で速すぎる連打にしない・手を交差させない・ロングを押さえている手は使わない）。プレビューでノーツの下に出る <span class="chip c-hl">L</span><span class="chip c-hr">R</span> がその想定です。「運指（L・R）」で出す・消すを切り替えられます。</p>
+    <h3>ノーツの色と形</h3>
+    <p><span class="chip c-tap">水色</span>タップ　<span class="chip c-crit">金・白いふち＋◆</span>クリティカル（ふつうのタップとは形も変えてあります）　<span class="chip c-flick">ピンク</span>フリック　<span class="chip c-slide">緑</span>ロング（◇は中継点）　<span class="chip c-trace">黄緑</span>トレース（なぞるだけ。矢印つきはトレースフリック）</p>
     <form method="dialog"><button class="primary">閉じる</button></form>
   </dialog>
 

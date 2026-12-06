@@ -5,6 +5,7 @@
 //   3. 2小節ごとの模様（歌→音の高さ、ドラム→キックは左・スネアは右、サビ→両手で歌とドラム）
 //   4. 両手の位置・最後に叩いた時刻・持っているロングを覚えて、無理のない手順に
 //   5. フリック・金・トレース・トレースフリック・中継点
+import { assignHands } from './fingering.js';
 import { DIFFS } from './difficulty.js';
 import { TimeMap, rng, hashSeed } from './model.js';
 import { addGimmicks } from './gimmick.js';
@@ -13,6 +14,8 @@ import { EVENT_INFO } from '../analysis/events.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const LEVEL_BONUS = [0.32, 0.22, 0.08, 0, -0.05];
+// 想定運指の書き出し：0 = 左手 'L'、1 = 右手 'R'
+const handName = (h) => (h === 1 ? 'R' : h === 0 ? 'L' : null);
 const KIND_MUL = { chorus: 1.12, pre: 1.0, verse: 0.9, intro: 0.7, outro: 0.72, inter: 0.85, bridge: 0.92 };
 const strHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 
@@ -969,10 +972,10 @@ export function generateChart(G, opts = {}) {
   for (const n of notes) {
     if (n.dead) continue;
     const beat = n.s ? sbeat(n.s) : tm.timeToBeat(n.t);
-    outNotes.push({ type: 'tap', t: n.t, beat, x: n.x, w: n.w, crit: !!n.crit, trace: !!n.trace, flick: n.flick || null, hand: n.hand, why: n.why || null });
+    outNotes.push({ type: 'tap', t: n.t, beat, x: n.x, w: n.w, crit: !!n.crit, trace: !!n.trace, flick: n.flick || null, hand: handName(n.hand), why: n.why || null });
   }
   const outSlides = slides.map((sl) => ({
-    type: 'slide', crit: !!sl.crit, hand: sl.hand, why: sl.why || null,
+    type: 'slide', crit: !!sl.crit, hand: handName(sl.hand), why: sl.why || null,
     pts: sl.pts.map((p, k) => ({
       t: p.t, beat: p.beat, x: p.x, w: sl.w, kind: p.kind, ease: p.ease,
       judge: k === 0 && sl.startTrace ? 'trace' : 'normal', flick: k === sl.pts.length - 1 ? sl.endFlick || null : null,
@@ -1000,6 +1003,7 @@ export function generateChart(G, opts = {}) {
     debug: dbg,
   };
   fixOverlaps(chart);
+  dbg.finger = assignHands(chart, D);
   addGimmicks(chart, G, { gimmick, diffKey, R, slots, pitchToX, tm, events });
   chart.stats = stats(chart);
   chart.meta.level = estimateLevel(chart, diffKey);

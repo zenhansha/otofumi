@@ -22,6 +22,7 @@ const state = {
 };
 const save = () => localStorage.setItem('otofumi', JSON.stringify({
   diff: state.diff, gimmick: state.gimmick, speed: player.speed, volM: player.musicVol, volS: player.sfxVol,
+  hands: player.showHands,
 }));
 
 // 再生中に出す「どんな音 → どう置いた」
@@ -40,6 +41,8 @@ const player = new Player($('game'), {
   onEnd: () => { $('playBtn').textContent = '▶'; },
 });
 player.speed = saved.speed || 9;
+player.showHands = saved.hands ?? true;
+$('showHands').checked = player.showHands;
 player.setVolumes(saved.volM ?? 0.8, saved.volS ?? 0.7);
 $('speed').value = player.speed; $('speedV').textContent = (+player.speed).toFixed(1);
 $('volM').value = player.musicVol; $('volS').value = player.sfxVol;
@@ -280,7 +283,7 @@ $('overviewBtn').onclick = () => {
   if (!state.chart) return;
   const c = state.chart;
   $('ovTitle').textContent = `譜面の全体図　${$('title').value}　${c.meta.diffName} Lv${c.meta.level}`;
-  drawOverview($('ovCanvas'), c);
+  drawOverview($('ovCanvas'), c, { hands: player.showHands });
   $('overview').showModal();
 };
 
@@ -314,6 +317,7 @@ $('mode').onclick = (e) => {
   player.setMode(b.dataset.v);
   $('stageHint').hidden = b.dataset.v !== 'play';
 };
+$('showHands').onchange = () => { player.showHands = $('showHands').checked; save(); };
 $('speed').oninput = (e) => { player.speed = +e.target.value; $('speedV').textContent = (+e.target.value).toFixed(1); save(); };
 $('volM').oninput = $('volS').oninput = () => { player.setVolumes(+$('volM').value, +$('volS').value); save(); };
 

@@ -2,9 +2,10 @@
 import { ScaledTime, easeValue } from '../chart/model.js';
 import { Sfx } from './sfx.js';
 
+// タップ（水色）と金ノーツは色だけでなく形も変える：金は明るいふち取り＋中央の◆、少し背が高い
 const COLORS = {
-  tap: ['#7fe9ff', '#2bb8f0'],
-  crit: ['#fff1a6', '#ffb21f'],
+  tap: ['#62dcff', '#1690e0'],
+  crit: ['#ffe27a', '#ff9f0a'],
   flick: ['#ffb3d9', '#ff4f9a'],
   trace: ['#e9ff9e', '#9fe23a'],
   slide: ['#9cffd4', '#25d58e'],
@@ -17,6 +18,7 @@ const SECTION_RGB = {
   intro: '138,147,166', verse: '79,209,165', pre: '86,194,255', chorus: '255,203,71',
   inter: '111,139,255', bridge: '183,124,255', outro: '155,124,214',
 };
+const HAND_COL = { L: '#ff9b54', R: '#8fa8ff' };
 const WIN = { perfect: 0.042, great: 0.083, good: 0.108, bad: 0.125 };
 const KEYS = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote', 'Backslash'];
 
@@ -32,6 +34,7 @@ export class Player {
     this.playing = false;
     this.t = 0;
     this.speed = 9;          // ノーツ速度
+    this.showHands = true;   // 想定運指（L/R）を出す
     this.offsetMs = 0;       // 見た目のずれ補正
     this.mode = 'auto';      // auto | play
     this.musicVol = 0.8;
@@ -455,7 +458,7 @@ export class Player {
       if (sl.t1 < now - 0.05) continue;
       const st = sl.pts[0], en = sl.pts[sl.pts.length - 1];
       const stKind = st.judge === 'trace' ? (sl.crit ? 'critTrace' : 'trace') : sl.crit ? 'crit' : 'slide';
-      if (st.t >= now - 0.02) this._drawNote(uOf(this.groups[0].at(st.t)), st.x, st.w, stKind, null);
+      if (st.t >= now - 0.02) this._drawNote(uOf(this.groups[0].at(st.t)), st.x, st.w, stKind, null, 1, false, sl.hand);
       else {
         // 押している位置
         const x = this._slideX(sl, now);
@@ -470,7 +473,7 @@ export class Player {
       const u = uOf(n.s, n.group || 0);
       if (u > 1.02 || u < -0.08) continue;
       if (n.hit && n.hit !== 'miss') continue;
-      this._drawNote(u, n.x, n.w, n.trace ? (n.crit ? 'critTrace' : 'trace') : n.crit ? 'crit' : n.kind, n.flick);
+      this._drawNote(u, n.x, n.w, n.trace ? (n.crit ? 'critTrace' : 'trace') : n.crit ? 'crit' : n.kind, n.flick, 1, false, n.hand);
     }
     this._drawJudgeLine();
     this._drawFx();
@@ -550,12 +553,13 @@ export class Player {
     }
   }
 
-  _drawNote(u, x, w, kind, flick, alpha = 1, isEnd = false) {
+  _drawNote(u, x, w, kind, flick, alpha = 1, isEnd = false, hand = null) {
     if (u > 1.02 || u < -0.1) return;
     const g = this.g, L = this.layout;
     const l = this._proj(u, x - w / 2 + 0.08), r = this._proj(u, x + w / 2 - 0.08);
-    const h = Math.max(3, L.fw * 0.075 * l.k);
-    const col = kind === 'crit' || kind === 'critTrace' ? COLORS.crit : COLORS[kind] || COLORS.tap;
+    const crit = kind === 'crit' || kind === 'critTrace';
+    const h = Math.max(3, L.fw * 0.075 * l.k) * (crit && kind === 'crit' ? 1.15 : 1);
+    const col = crit ? COLORS.crit : COLORS[kind] || COLORS.tap;
     g.save();
     g.globalAlpha = alpha * Math.min(1, (1.05 - u) * 6);
     if (kind === 'trace' || kind === 'critTrace') {
@@ -563,6 +567,7 @@ export class Player {
       g.fillStyle = col[1];
       roundRect(g, l.x, l.y - hh / 2, r.x - l.x, hh, hh / 2);
       g.fill();
+      if (crit) { g.strokeStyle = '#fff6cf'; g.lineWidth = Math.max(1, hh * 0.18); g.stroke(); }
       this._diamond((l.x + r.x) / 2, l.y, hh * 0.9, col);
     } else {
       const grad = g.createLinearGradient(0, l.y - h / 2, 0, l.y + h / 2);
@@ -570,13 +575,29 @@ export class Player {
       grad.addColorStop(1, col[1]);
       g.fillStyle = grad;
       g.shadowColor = col[1];
-      g.shadowBlur = 10 * l.k * this.dpr;
+      g.shadowBlur = (crit ? 18 : 8) * l.k * this.dpr;
       roundRect(g, l.x, l.y - h / 2, r.x - l.x, h, h * 0.45);
       g.fill();
       g.shadowBlur = 0;
-      g.fillStyle = 'rgba(255,255,255,0.85)';
-      roundRect(g, l.x + h * 0.4, l.y - h * 0.12, r.x - l.x - h * 0.8, h * 0.24, h * 0.12);
-      g.fill();
+      if (crit) {
+        // 金：明るいふち取り＋両端の濃い帯＋中央の◆
+        g.strokeStyle = '#fff8d8';
+        g.lineWidth = Math.max(1.5, h * 0.16);
+        roundRect(g, l.x, l.y - h / 2, r.x - l.x, h, h * 0.45);
+        g.stroke();
+        g.fillStyle = 'rgba(200,90,0,0.55)';
+        const cap = Math.min(h * 0.9, (r.x - l.x) * 0.18);
+        roundRect(g, l.x + h * 0.25, l.y - h * 0.28, cap, h * 0.56, h * 0.2); g.fill();
+        roundRect(g, r.x - h * 0.25 - cap, l.y - h * 0.28, cap, h * 0.56, h * 0.2); g.fill();
+        const cx = (l.x + r.x) / 2, s = h * 0.42;
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.moveTo(cx, l.y - s); g.lineTo(cx + s, l.y); g.lineTo(cx, l.y + s); g.lineTo(cx - s, l.y); g.closePath(); g.fill();
+      } else {
+        // タップ：ふちなし、上に細い光だけ
+        g.fillStyle = 'rgba(255,255,255,0.5)';
+        roundRect(g, l.x + h * 0.45, l.y - h * 0.3, r.x - l.x - h * 0.9, h * 0.14, h * 0.07);
+        g.fill();
+      }
       if (isEnd && !flick) {
         g.strokeStyle = 'rgba(255,255,255,0.6)';
         g.lineWidth = 1.5;
@@ -588,7 +609,7 @@ export class Player {
       const cx = (l.x + r.x) / 2, cy = l.y - h * 1.15;
       const s = Math.max(6, h * 1.35);
       const dir = flick === 'left' ? -1 : flick === 'right' ? 1 : 0;
-      g.fillStyle = kind === 'crit' || kind === 'critTrace' ? COLORS.crit[0] : COLORS.flick[1];
+      g.fillStyle = crit ? COLORS.crit[0] : COLORS.flick[1];
       g.beginPath();
       g.moveTo(cx + dir * s * 0.9, cy - s * 0.9);
       g.lineTo(cx - s * 0.75 + dir * s * 0.2, cy + s * 0.15);
@@ -598,6 +619,21 @@ export class Player {
       g.strokeStyle = 'rgba(255,255,255,0.85)';
       g.lineWidth = Math.max(1, h * 0.12);
       g.stroke();
+    }
+    // 想定運指：ノーツの下に L / R
+    if (hand && this.showHands && u > 0.005) {
+      const cx = (l.x + r.x) / 2, cy = l.y + h * 0.5 + Math.max(5, h * 0.55);
+      const rr = Math.max(4.5, h * 0.5);
+      g.globalAlpha *= 0.92;
+      g.fillStyle = HAND_COL[hand] || '#ccc';
+      g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.fill();
+      if (rr >= 6) {
+        g.fillStyle = '#0a0e1d';
+        g.font = `800 ${Math.round(rr * 1.3)}px "Segoe UI", sans-serif`;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(hand, cx, cy + 0.5);
+      }
     }
     g.restore();
   }

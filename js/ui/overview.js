@@ -89,10 +89,22 @@ export function drawOverview(canvas, chart, opts = {}) {
   };
   for (const gd of chart.guides) strip(gd.pts, `rgba(${GUIDE_CSS[gd.color] || GUIDE_CSS.neutral},0.18)`, 0.6);
   for (const sl of chart.slides) strip(sl.pts, sl.crit ? 'rgba(255,200,70,0.45)' : 'rgba(60,235,160,0.42)');
-  const note = (beat, x, w, fill, flick) => {
+  const HAND = { L: '#ff9b54', R: '#8fa8ff' };
+  const note = (beat, x, w, fill, flick, crit = false, hand = null) => {
     const p = pos(beat, x - w / 2);
     g.fillStyle = fill;
     g.fillRect(p.x + 1, p.y - 3, w * laneW - 2, 6);
+    if (crit) {
+      // 金は白いふち＋中央の点で、ふつうのタップと見分ける
+      g.strokeStyle = '#fff6cf'; g.lineWidth = 1.2;
+      g.strokeRect(p.x + 1.5, p.y - 3.5, w * laneW - 3, 7);
+      g.fillStyle = '#ffffff';
+      g.fillRect(p.x + (w * laneW) / 2 - 1.5, p.y - 1.5, 3, 3);
+    }
+    if (hand && opts.hands) {
+      g.fillStyle = HAND[hand];
+      g.fillRect(p.x + (w * laneW) / 2 - 2, p.y + 4, 4, 3);
+    }
     if (flick) {
       const cx = p.x + (w * laneW) / 2, d = flick === 'left' ? -1 : flick === 'right' ? 1 : 0;
       g.fillStyle = '#ff6fb5';
@@ -108,11 +120,11 @@ export function drawOverview(canvas, chart, opts = {}) {
         g.beginPath(); g.moveTo(q.x, q.y - 4); g.lineTo(q.x + 4, q.y); g.lineTo(q.x, q.y + 4); g.lineTo(q.x - 4, q.y); g.closePath(); g.fill();
         continue;
       }
-      note(p.beat, p.x, p.w, sl.crit ? '#ffd45a' : '#5ff0a8', p.flick);
+      note(p.beat, p.x, p.w, sl.crit ? '#ffd45a' : '#5ff0a8', p.flick, sl.crit, p === sl.pts[0] ? sl.hand : null);
     }
   }
   for (const n of chart.notes) {
-    const fill = n.crit ? '#ffd45a' : n.trace ? '#c8ff6a' : n.flick ? '#ff7fbd' : '#7fe9ff';
+    const fill = n.crit ? '#ffc21f' : n.trace ? '#c8ff6a' : n.flick ? '#ff7fbd' : '#3fc8ff';
     if (n.trace) {
       const p = pos(n.beat, n.x - n.w / 2);
       g.fillStyle = fill;
@@ -123,7 +135,7 @@ export function drawOverview(canvas, chart, opts = {}) {
         g.fillStyle = n.crit ? '#ffd45a' : '#ff6fb5';
         g.beginPath(); g.moveTo(cx + d * 5, p.y - 9); g.lineTo(cx - 4, p.y - 2); g.lineTo(cx + 4, p.y - 2); g.closePath(); g.fill();
       }
-    } else note(n.beat, n.x, n.w, fill, n.flick);
+    } else note(n.beat, n.x, n.w, fill, n.flick, n.crit, n.hand);
   }
   return { width: W, height: H };
 }
